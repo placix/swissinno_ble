@@ -16,6 +16,9 @@
   },
   "entity": {
     "binary_sensor": {
+      "battery_status": {
+        "name": "Pariston tila"
+      },
       "trap_status": {
         "name": "Tila",
         "state": {

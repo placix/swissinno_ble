@@ -118,11 +118,17 @@ class AdvertisementHistoryTests(unittest.IsolatedAsyncioTestCase):
         modules[
             "homeassistant.components.binary_sensor"
         ].BinarySensorEntity = MockEntity
+        modules["homeassistant.components.binary_sensor"].BinarySensorDeviceClass = (
+            SimpleNamespace(BATTERY="battery")
+        )
         modules["homeassistant.components.button"].ButtonEntity = MockEntity
         modules["homeassistant.config_entries"].ConfigEntry = object
         modules["homeassistant.core"].HomeAssistant = object
         modules["homeassistant.core"].callback = lambda function: function
         modules["homeassistant.helpers.entity"].DeviceInfo = SimpleNamespace
+        modules["homeassistant.helpers.entity"].EntityCategory = SimpleNamespace(
+            DIAGNOSTIC="diagnostic"
+        )
         registry = modules["homeassistant.helpers.entity_registry"]
         modules["homeassistant.helpers"].entity_registry = registry
         registry.async_get = Mock(
@@ -343,7 +349,10 @@ class AdvertisementHistoryTests(unittest.IsolatedAsyncioTestCase):
         self.refresh()
 
         self.assertEqual([obs.rssi for obs in self.observations], [-40, -60])
-        self.assertEqual(len(self.binary_entities), 2)
+        self.assertCountEqual(
+            [entity._attr_translation_key for entity in self.binary_entities],
+            ["trap_status", "trap_status", "battery_status"],
+        )
         self.assertEqual([button.address for button in self.buttons], [ADDRESS])
         await self.buttons[0].async_press()
         self.establish_connection.assert_awaited_once_with(
@@ -369,5 +378,9 @@ class AdvertisementHistoryTests(unittest.IsolatedAsyncioTestCase):
 
 
 class MockEntity:
+    @property
+    def device_info(self):
+        return self._attr_device_info
+
     def async_write_ha_state(self):
         pass

@@ -12,6 +12,16 @@
 - Track unavailability on the address the trap currently uses, and let the
   Reset Trap button follow address changes.
 
+## 1.0.31-beta.2 (experimental)
+
+- Add an experimental Battery status diagnostic for Electronic SuperCat. The
+  entity is disabled by default and reports the observed firmware warning.
+  Battery recovery remains unverified, so the entity cannot report Normal.
+  Reloading starts a new session with an unknown battery status until a fresh
+  warning signature is received.
+- Preserve the remote-reset fix from beta 1. Fresh repeated advertisements
+  update battery diagnostics through the existing Bluetooth history lookup.
+
 ## 1.0.30
 
 - Corrected Electronic SuperCat battery decoding to use its battery-related

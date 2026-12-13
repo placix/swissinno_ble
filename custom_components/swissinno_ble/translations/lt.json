@@ -16,6 +16,9 @@
   },
   "entity": {
     "binary_sensor": {
+      "battery_status": {
+        "name": "Baterijos būsena"
+      },
       "trap_status": {
         "name": "Būsena",
         "state": {

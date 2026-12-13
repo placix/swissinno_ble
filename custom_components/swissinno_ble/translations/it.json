@@ -16,6 +16,9 @@
   },
   "entity": {
     "binary_sensor": {
+      "battery_status": {
+        "name": "Stato della batteria"
+      },
       "trap_status": {
         "name": "Stato",
         "state": {

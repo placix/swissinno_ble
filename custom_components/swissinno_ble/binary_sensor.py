@@ -3,7 +3,10 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from time import monotonic
 
-from homeassistant.components.binary_sensor import BinarySensorEntity
+from homeassistant.components.binary_sensor import (
+    BinarySensorDeviceClass,
+    BinarySensorEntity,
+)
 from homeassistant.components.bluetooth import (
     BluetoothServiceInfoBleak,
     async_track_unavailable,
@@ -11,7 +14,7 @@ from homeassistant.components.bluetooth import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.helpers.entity import DeviceInfo, EntityCategory
 
 from .advertisements import async_subscribe_advertisements
 from .const import (
@@ -24,7 +27,11 @@ from .const import (
     normalized_address,
 )
 from .coordinator import TrapObservation, TrapObservationCoordinator
-from .decoder import decode_frame
+from .decoder import (
+    MODEL_ELECTRONIC_SUPERCAT,
+    decode_frame,
+    has_electronic_battery_warning,
+)
 from .identity import TrapIdentityMap
 
 _LOGGER = logging.getLogger(__name__)
@@ -37,6 +44,7 @@ async def async_setup_entry(
     _LOGGER.info("SWISSINNO BLE: Registering Bluetooth scanner callback...")
 
     sensors: dict[str, SwissinnoTrapSensor] = {}
+    battery_status_sensors: dict[str, SwissinnoBatteryStatusSensor] = {}
     entity_registry = er.async_get(hass)
     coordinator: TrapObservationCoordinator = hass.data[DOMAIN][DATA_COORDINATOR]
     identities: TrapIdentityMap = hass.data[DOMAIN][DATA_IDENTITY]
@@ -124,6 +132,8 @@ async def async_setup_entry(
                 expired_advertisements[trap_id] = expired_info.time
                 sensors[trap_id].set_unavailable()
                 coordinator.set_unavailable(trap_id)
+                if battery_status := battery_status_sensors.get(trap_id):
+                    battery_status.set_unavailable()
 
             cancel_trackers[trap_id] = async_track_unavailable(
                 hass,
@@ -146,6 +156,17 @@ async def async_setup_entry(
             ),
             is_tripped=frame.is_tripped,
         )
+
+        if frame.model == MODEL_ELECTRONIC_SUPERCAT:
+            warning = has_electronic_battery_warning(payload)
+            if battery_status := battery_status_sensors.get(trap_id):
+                battery_status.observe(warning)
+            else:
+                battery_status = SwissinnoBatteryStatusSensor(
+                    trap_id, sensors[trap_id].device_info, warning
+                )
+                battery_status_sensors[trap_id] = battery_status
+                async_add_entities([battery_status])
 
     async_subscribe_advertisements(
         hass, entry, detection_callback, connectable=False
@@ -199,3 +220,45 @@ class SwissinnoTrapSensor(BinarySensorEntity):
         """Mark the trap unavailable when advertisements stop."""
         self._attr_available = False
         self.async_write_ha_state()
+
+
+class SwissinnoBatteryStatusSensor(BinarySensorEntity):
+    """Report a confirmed Electronic SuperCat battery warning for this session."""
+
+    _attr_device_class = BinarySensorDeviceClass.BATTERY
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_translation_key = "battery_status"
+
+    def __init__(self, trap_id: str, device_info: DeviceInfo | None, warning: bool):
+        self._attr_unique_id = entity_unique_id(trap_id, "battery_status")
+        self._attr_device_info = device_info
+        self._attr_is_on = True if warning else None
+        self._attr_available = True
+        self._added_to_hass = False
+
+    async def async_added_to_hass(self) -> None:
+        self._added_to_hass = True
+
+    async def async_will_remove_from_hass(self) -> None:
+        self._added_to_hass = False
+
+    @callback
+    def observe(self, warning: bool) -> None:
+        """Latch the warning until reload; the protocol has no confirmed clear."""
+        state = True if warning else self._attr_is_on
+        if self._attr_available and state is self._attr_is_on:
+            return
+        self._attr_is_on = state
+        self._attr_available = True
+        if self._added_to_hass:
+            self.async_write_ha_state()
+
+    @callback
+    def set_unavailable(self) -> None:
+        """Follow trap availability without clearing the warning."""
+        self._attr_available = False
+        if self._added_to_hass:
+            self.async_write_ha_state()
