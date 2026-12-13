@@ -16,6 +16,9 @@
   },
   "entity": {
     "binary_sensor": {
+      "battery_status": {
+        "name": "Elem állapota"
+      },
       "trap_status": {
         "name": "Állapot",
         "state": {

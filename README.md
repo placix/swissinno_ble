@@ -151,6 +151,58 @@ being guessed as ready or triggered. The detected family is shown as the model
 on the Home Assistant device page. Debug logging includes the complete raw
 manufacturer payload to support investigation of unknown future status values.
 
+## Electronic SuperCat battery status
+
+**Battery status** is an experimental diagnostic binary sensor for Electronic
+SuperCat only. It is disabled by default; enable it in the entity registry
+for research on a test instance. It reports a firmware warning, not a threshold on the separate
+**Battery voltage** estimate. Home Assistant supplies the battery device
+class's state labels and icons.
+
+- **Low** (`on`): a ten-byte Electronic frame with byte 0 = `0x60` and
+  byte 9 = `0x00`, the status pair captured with an
+  [app-confirmed warning](https://github.com/unigas/swissinno_ble/issues/29#issuecomment-7418954919).
+- **Normal** (`off`): not reported yet. A return to normal was confirmed in
+  the app, but the corresponding BLE recovery signature is not validated.
+- **Unknown**: no confirmed battery state since setup. Ambiguous packets,
+  including initialization and ordinary Ready or Caught packets, do not
+  clear a warning already seen in the current integration session.
+- **Unavailable**: advertisements have stopped, according to the same BLE
+  availability tracking used for the trap alarm. On reconnection the last
+  confirmed warning in the current session is retained. An integration
+  reload starts without a battery result and ignores cached startup packets.
+
+The captured warning had battery byte 7 = `0xC2`; neither this value nor the
+estimated voltage is used to classify battery status. Byte 8 is not used.
+The rule does not generalize to every value containing bit `0x20`, and
+byte 9 = `0x00` does not mean the trap is operational.
+
+### Recovery evidence
+
+The batteries in the same Covered Space trap (ID `21000700`) were replaced
+before 18:30 local time on 2026-12-04, and the owner confirmed that the
+warning disappeared from the official app. The available captures were:
+
+| App observation | First and last available frame (local time) | Manufacturer data | Identical frames |
+| --- | --- | --- | --- |
+| Low battery | 2026-12-04 18:02:22–18:22:23 | `60 00 21 00 07 00 02 C2 01 00` | 146 |
+| Warning cleared after replacement | First at 2026-12-05 04:40:06 | `10 00 21 00 07 00 02 D3 01 00` | 10,386 consecutive |
+
+A recording gap spans the replacement and immediate transition. On
+2026-12-06 at 09:20:04–09:20:26 the same trap advertised byte 0/7/9 values
+`40 D3 02 → 00 00 00 → 00 D3 00 → 10 D3 00`, followed by 8,488 identical
+`10 D3 00` frames. This was a device-status reset with the same nonzero
+battery reading before and after, not another confirmed battery change.
+
+`0x10/0x00` (bytes 0/9) is a recovery candidate, but it also describes
+[ordinary Ready advertisements](https://github.com/unigas/swissinno_ble/issues/31#issuecomment-5338048933).
+The recovery capture shows the pair after the app warning cleared; it does
+not show whether the pair can occur while the battery is still low. Repeats
+do not resolve that distinction. Until aligned app and BLE observations
+distinguish recovery from ordinary Ready or reset traffic, the integration
+does not use this pair, a nonzero sample, or an increase in byte 7 to
+clear a warning.
+
 ## Trigger history and automations
 
 Last triggered and Trigger count update only for a confirmed `Ready` to

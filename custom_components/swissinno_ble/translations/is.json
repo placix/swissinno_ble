@@ -16,6 +16,9 @@
   },
   "entity": {
     "binary_sensor": {
+      "battery_status": {
+        "name": "Staða rafhlöðu"
+      },
       "trap_status": {
         "name": "Staða",
         "state": {

@@ -156,6 +156,16 @@ def decode_frame(payload: bytes) -> DecodedTrapFrame | None:
     )
 
 
+def has_electronic_battery_warning(payload: bytes) -> bool:
+    """Recognize the app-confirmed warning signature reported in issue #29."""
+    return (
+        len(payload) == 10
+        and payload[6] == ELECTRONIC_TRAP_MARKER
+        and payload[0] == 0x60
+        and payload[9] == 0x00
+    )
+
+
 def supports_remote_reset(payload: bytes) -> bool:
     """Return whether this trap family supports the documented app reset.
 

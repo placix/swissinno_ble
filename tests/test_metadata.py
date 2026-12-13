@@ -98,9 +98,12 @@ class MetadataTests(unittest.TestCase):
 
     def test_trap_binary_sensor_uses_translated_state_directly(self):
         source = (INTEGRATION / "binary_sensor.py").read_text(encoding="utf-8")
-        self.assertNotIn("_attr_device_class", source)
-        self.assertIn("def is_on(self) -> bool | None:", source)
-        self.assertIn("return self._state", source)
+        alarm_source = source.split("class SwissinnoTrapSensor(", 1)[1].split(
+            "\n\nclass ", 1
+        )[0]
+        self.assertNotIn("_attr_device_class", alarm_source)
+        self.assertIn("def is_on(self) -> bool | None:", alarm_source)
+        self.assertIn("return self._state", alarm_source)
 
         expected_states = {
             "bg": {"off": "Готов", "on": "Уловено"},
