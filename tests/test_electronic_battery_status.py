@@ -17,6 +17,8 @@ SECOND_TRAP_ADDRESS = "00:00:00:00:00:03"
 WARNING = bytes.fromhex("60 00 21 00 07 00 02 C2 01 00")
 STARTUP = bytes.fromhex("00 00 21 00 07 00 02 00 01 00")
 RECOVERY = bytes.fromhex("10 00 21 00 07 00 02 D3 01 00")
+OTHER_NORMAL_SAMPLE = RECOVERY[:7] + b"\xd4" + RECOVERY[8:]
+ZERO_NORMAL_SAMPLE = RECOVERY[:7] + b"\x00" + RECOVERY[8:]
 UNKNOWN = bytes.fromhex("44 00 21 00 07 00 02 D3 01 02")
 CAUGHT = bytes.fromhex("40 00 21 00 07 00 02 C8 01 01")
 OTHER_READY = bytes.fromhex("10 00 68 07 07 00 02 E3 04 00")
@@ -223,7 +225,9 @@ class BatteryStatusTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_other_bit_patterns_and_long_frames_do_not_raise_warning(self):
         await self.setup_platform()
-        self.assertFalse(self.platform.has_electronic_battery_warning(WARNING[:-1]))
+        self.assertIsNone(
+            self.platform.electronic_battery_status_candidate(WARNING[:-1])
+        )
         ambiguous = (
             b"\x20" + WARNING[1:],
             b"\x62" + WARNING[1:],
@@ -246,43 +250,136 @@ class BatteryStatusTests(unittest.IsolatedAsyncioTestCase):
             ["trap_status", "trap_status"],
         )
 
-    async def test_recovery_candidates_do_not_clear_latched_warning(self):
+    async def test_initialization_and_ambiguous_frames_interrupt_normal_confirmation(
+        self,
+    ):
         await self.setup_platform()
         self.receive(WARNING)
         diagnostic = self.entities[-1]
         await diagnostic.async_added_to_hass()
-        # The warning before the separate reset trace is a synthetic setup.
-        zero_battery = RECOVERY[:7] + b"\x00" + RECOVERY[8:]
-        old_battery = RECOVERY[:7] + WARNING[7:8] + RECOVERY[8:]
-        for payload in (
-            WARNING,
-            RECOVERY,
-            RECOVERY,
-            *DEVICE_RESET,
-            zero_battery,
-            old_battery,
+        for interruption in (
+            STARTUP,
+            ZERO_NORMAL_SAMPLE,
             UNKNOWN,
+            CAUGHT,
+            WARNING,
+            RECOVERY + b"\x00",
+            RECOVERY[:8],
         ):
-            with self.subTest(payload=payload.hex()):
-                self.receive(payload)
+            with self.subTest(payload=interruption.hex()):
+                self.receive(WARNING)
+                self.receive(RECOVERY)
+                self.receive(interruption)
+                self.refresh()
+                self.receive(RECOVERY)
                 self.refresh()
                 self.assertTrue(diagnostic.is_on)
                 self.assertEqual(diagnostic.writes, 0)
 
-    async def test_connection_loss_and_fresh_reappearance_follow_existing_tracker(self):
+    async def test_normal_requires_two_fresh_candidates_and_warning_is_immediate(self):
         await self.setup_platform()
-        info = self.receive(WARNING)
+        # Any nonzero byte qualifies, independently of estimated voltage.
+        self.receive(RECOVERY[:7] + b"\x01" + RECOVERY[8:])
         alarm, diagnostic = self.entities
         await diagnostic.async_added_to_hass()
+        self.assertIsNone(diagnostic.is_on)
+        self.receive(OTHER_NORMAL_SAMPLE)
+        self.assertIs(diagnostic.is_on, False)
+        self.assertEqual(diagnostic.writes, 1)
+
+        # A warning still takes precedence if its battery measurement is zero.
+        self.receive(WARNING[:7] + b"\x00" + WARNING[8:])
+        self.assertIs(diagnostic.is_on, True)
+        self.assertEqual(diagnostic.writes, 2)
+        self.assertIs(alarm.is_on, False)
+        self.assertEqual(self.observations[-1].trigger_count, 0)
+
+    async def test_repeated_history_reads_do_not_confirm_normal_but_a_fresh_repeat_does(
+        self,
+    ):
+        await self.setup_platform()
+        self.receive(WARNING)
+        diagnostic = self.entities[-1]
+        await diagnostic.async_added_to_hass()
+        first = self.receive(RECOVERY)
+        for _ in range(3):
+            self.refresh()
+            self.assertIs(diagnostic.is_on, True)
+        self.assertEqual(diagnostic.writes, 0)
+
+        second = self.receive(RECOVERY)
+        self.assertGreater(second.time, first.time)
+        self.assertIs(diagnostic.is_on, True)
+        self.refresh()
+        self.assertIs(diagnostic.is_on, False)
+        self.assertEqual(diagnostic.writes, 1)
+
+    async def test_reset_trace_contributes_only_one_normal_candidate(self):
+        await self.setup_platform()
+        self.receive(WARNING)
+        diagnostic = self.entities[-1]
+        for payload in DEVICE_RESET:
+            self.receive(payload)
+            self.refresh()
+            self.assertIs(diagnostic.is_on, True)
+        self.receive(RECOVERY)
+        self.refresh()
+        self.assertIs(diagnostic.is_on, False)
+
+    async def test_old_or_same_timestamp_packets_cannot_confirm_normal(self):
+        await self.setup_platform()
+        self.receive(WARNING)
+        diagnostic = self.entities[-1]
+        first = self.receive(RECOVERY)
+        same_time_sample = RECOVERY[:7] + b"\xd5" + RECOVERY[8:]
+        for payload, timestamp in (
+            (OTHER_NORMAL_SAMPLE, first.time - 1),
+            (same_time_sample, first.time),
+        ):
+            self.receive(payload, received_at=timestamp)
+            self.refresh()
+            self.assertIs(diagnostic.is_on, True)
+        self.receive(OTHER_NORMAL_SAMPLE)
+        self.refresh()
+        self.assertIs(diagnostic.is_on, False)
+
+    async def test_same_timestamp_candidate_cannot_start_new_pair_after_warning(self):
+        await self.setup_platform()
+        first = self.receive(RECOVERY)
+        diagnostic = self.entities[-1]
+        self.receive(WARNING, received_at=first.time)
+        self.assertIs(diagnostic.is_on, True)
+        self.receive(OTHER_NORMAL_SAMPLE, received_at=first.time)
+        self.receive(RECOVERY)
+        self.assertIs(diagnostic.is_on, True)
+        self.receive(RECOVERY)
+        self.refresh()
+        self.assertIs(diagnostic.is_on, False)
+
+    async def test_connection_loss_and_fresh_reappearance_follow_existing_tracker(self):
+        await self.setup_platform()
+        self.receive(WARNING)
+        alarm, diagnostic = self.entities
+        await diagnostic.async_added_to_hass()
+        info = self.receive(RECOVERY)
         self.expire(info)
         self.assertFalse(alarm.available)
         self.assertFalse(diagnostic.available)
         self.assertFalse(self.observations[-1].available)
+        self.refresh()
+        self.history[ADDRESS] = info
+        self.refresh()
+        self.assertFalse(diagnostic.available)
         self.receive(RECOVERY)
+        self.refresh()
         self.assertTrue(alarm.available)
         self.assertTrue(diagnostic.available)
         self.assertTrue(diagnostic.is_on)
         self.assertEqual(diagnostic.writes, 2)
+        self.receive(RECOVERY)
+        self.refresh()
+        self.assertIs(diagnostic.is_on, False)
+        self.assertEqual(diagnostic.writes, 3)
 
     async def test_reload_ignores_stale_warning_until_fresh_signature(self):
         await self.setup_platform()
@@ -298,6 +395,32 @@ class BatteryStatusTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.entities[-1].is_on)
         self.receive(WARNING)
         self.assertTrue(self.entities[-1].is_on)
+
+    async def test_reload_discards_pending_normal_confirmation_and_confirmed_state(
+        self,
+    ):
+        await self.setup_platform()
+        self.receive(WARNING)
+        self.receive(RECOVERY)
+        self.assertIs(self.entities[-1].is_on, True)
+        self.unload()
+        self.clock += 10
+        await self.setup_platform()
+        self.refresh()
+        self.assertEqual(self.entities, [])
+        self.receive(RECOVERY)
+        self.refresh()
+        self.assertIsNone(self.entities[-1].is_on)
+        self.receive(RECOVERY)
+        self.refresh()
+        self.assertIs(self.entities[-1].is_on, False)
+
+        self.unload()
+        self.clock += 10
+        await self.setup_platform()
+        self.receive(RECOVERY)
+        self.refresh()
+        self.assertIsNone(self.entities[-1].is_on)
 
     async def test_address_change_retains_diagnostic_and_moves_tracker(self):
         await self.setup_platform()

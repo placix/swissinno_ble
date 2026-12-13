@@ -154,28 +154,35 @@ manufacturer payload to support investigation of unknown future status values.
 ## Electronic SuperCat battery status
 
 **Battery status** is an experimental diagnostic binary sensor for Electronic
-SuperCat only. It is disabled by default; enable it in the entity registry
-for research on a test instance. It reports a firmware warning, not a threshold on the separate
-**Battery voltage** estimate. Home Assistant supplies the battery device
-class's state labels and icons.
+SuperCat only. It is disabled by default. Enable it in the entity registry
+for research on a test instance. It interprets BLE advertisement patterns
+independently of the separate **Battery voltage** estimate. Home Assistant
+supplies the battery device class's state labels and icons.
 
 - **Low** (`on`): a ten-byte Electronic frame with byte 0 = `0x60` and
   byte 9 = `0x00`, the status pair captured with an
   [app-confirmed warning](https://github.com/unigas/swissinno_ble/issues/29#issuecomment-7418954919).
-- **Normal** (`off`): not reported yet. A return to normal was confirmed in
-  the app, but the corresponding BLE recovery signature is not validated.
-- **Unknown**: no confirmed battery state since setup. Ambiguous packets,
-  including initialization and ordinary Ready or Caught packets, do not
-  clear a warning already seen in the current integration session.
+- **Normal** (`off`): two consecutive, freshly received ten-byte Electronic
+  frames with byte 0 = `0x10`, byte 9 = `0x00`, and a nonzero raw battery
+  value in byte 7. The second reception must have a newer timestamp.
+  Re-reading one cached history entry does not count twice.
+- **Unknown**: no battery status has been established since setup or reload.
+  A fresh warning can set Low immediately. Normal requires a new pair.
 - **Unavailable**: advertisements have stopped, according to the same BLE
-  availability tracking used for the trap alarm. On reconnection the last
-  confirmed warning in the current session is retained. An integration
-  reload starts without a battery result and ignores cached startup packets.
+  availability tracking used for the trap alarm. Loss of contact discards
+  an incomplete confirmation. The last confirmed state is shown again on
+  fresh reception within the same integration session.
 
-The captured warning had battery byte 7 = `0xC2`; neither this value nor the
-estimated voltage is used to classify battery status. Byte 8 is not used.
-The rule does not generalize to every value containing bit `0x20`, and
-byte 9 = `0x00` does not mean the trap is operational.
+Initialization, ambiguous packets and zero-valued normal candidates break
+the pending pair without clearing a confirmed warning. A reload also discards
+the pending pair and the last confirmed state. The captured warning had
+battery byte 7 = `0xC2`. The warning rule uses neither this value nor a fixed
+voltage threshold. Byte 8 is not used, and bit `0x20` alone does not establish
+a battery warning.
+
+**Normal is an experimental interpretation of the observed advertisement
+pattern.** It does not guarantee physical battery capacity or reliable trap
+operation under load.
 
 ### Recovery evidence
 
@@ -196,12 +203,11 @@ battery reading before and after, not another confirmed battery change.
 
 `0x10/0x00` (bytes 0/9) is a recovery candidate, but it also describes
 [ordinary Ready advertisements](https://github.com/unigas/swissinno_ble/issues/31#issuecomment-5338048933).
-The recovery capture shows the pair after the app warning cleared; it does
-not show whether the pair can occur while the battery is still low. Repeats
-do not resolve that distinction. Until aligned app and BLE observations
-distinguish recovery from ordinary Ready or reset traffic, the integration
-does not use this pair, a nonzero sample, or an increase in byte 7 to
-clear a warning.
+The recovery capture shows the pair after the app warning cleared. Whether
+the same pair can occur while the battery is still low remains unverified.
+The two-reception rule filters isolated candidate packets and is an
+experimental display rule. It has not been validated as a firmware
+battery-recovery signal.
 
 ## Trigger history and automations
 

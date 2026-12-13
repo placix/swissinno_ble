@@ -156,14 +156,15 @@ def decode_frame(payload: bytes) -> DecodedTrapFrame | None:
     )
 
 
-def has_electronic_battery_warning(payload: bytes) -> bool:
-    """Recognize the app-confirmed warning signature reported in issue #29."""
-    return (
-        len(payload) == 10
-        and payload[6] == ELECTRONIC_TRAP_MARKER
-        and payload[0] == 0x60
-        and payload[9] == 0x00
-    )
+def electronic_battery_status_candidate(payload: bytes) -> bool | None:
+    """Return a warning, a candidate for normal status, or no battery evidence."""
+    if len(payload) != 10 or payload[6] != ELECTRONIC_TRAP_MARKER or payload[9] != 0:
+        return None
+    if payload[0] == 0x60:
+        return True
+    if payload[0] == 0x10 and payload[7] != 0:
+        return False
+    return None
 
 
 def supports_remote_reset(payload: bytes) -> bool:

@@ -30,7 +30,7 @@ from .coordinator import TrapObservation, TrapObservationCoordinator
 from .decoder import (
     MODEL_ELECTRONIC_SUPERCAT,
     decode_frame,
-    has_electronic_battery_warning,
+    electronic_battery_status_candidate,
 )
 from .identity import TrapIdentityMap
 
@@ -157,16 +157,21 @@ async def async_setup_entry(
             is_tripped=frame.is_tripped,
         )
 
+        battery_status = battery_status_sensors.get(trap_id)
         if frame.model == MODEL_ELECTRONIC_SUPERCAT:
-            warning = has_electronic_battery_warning(payload)
-            if battery_status := battery_status_sensors.get(trap_id):
-                battery_status.observe(warning)
+            candidate = electronic_battery_status_candidate(payload)
+            newer_reception = tracked is None or service_info.time > tracked[1]
+            if battery_status is not None:
+                battery_status.observe(candidate, newer_reception=newer_reception)
             else:
                 battery_status = SwissinnoBatteryStatusSensor(
-                    trap_id, sensors[trap_id].device_info, warning
+                    trap_id, sensors[trap_id].device_info
                 )
+                battery_status.observe(candidate, newer_reception=newer_reception)
                 battery_status_sensors[trap_id] = battery_status
                 async_add_entities([battery_status])
+        elif battery_status is not None:
+            battery_status.reset_normal_confirmation()
 
     async_subscribe_advertisements(
         hass, entry, detection_callback, connectable=False
@@ -223,7 +228,7 @@ class SwissinnoTrapSensor(BinarySensorEntity):
 
 
 class SwissinnoBatteryStatusSensor(BinarySensorEntity):
-    """Report a confirmed Electronic SuperCat battery warning for this session."""
+    """Report the Electronic SuperCat battery status inferred this session."""
 
     _attr_device_class = BinarySensorDeviceClass.BATTERY
     _attr_entity_category = EntityCategory.DIAGNOSTIC
@@ -232,12 +237,13 @@ class SwissinnoBatteryStatusSensor(BinarySensorEntity):
     _attr_should_poll = False
     _attr_translation_key = "battery_status"
 
-    def __init__(self, trap_id: str, device_info: DeviceInfo | None, warning: bool):
+    def __init__(self, trap_id: str, device_info: DeviceInfo | None):
         self._attr_unique_id = entity_unique_id(trap_id, "battery_status")
         self._attr_device_info = device_info
-        self._attr_is_on = True if warning else None
+        self._attr_is_on = None
         self._attr_available = True
         self._added_to_hass = False
+        self._normal_confirmation_pending = False
 
     async def async_added_to_hass(self) -> None:
         self._added_to_hass = True
@@ -246,9 +252,20 @@ class SwissinnoBatteryStatusSensor(BinarySensorEntity):
         self._added_to_hass = False
 
     @callback
-    def observe(self, warning: bool) -> None:
-        """Latch the warning until reload; the protocol has no confirmed clear."""
-        state = True if warning else self._attr_is_on
+    def observe(self, candidate: bool | None, *, newer_reception: bool) -> None:
+        """Confirm normal only after two consecutive, separately timed receptions."""
+        state = self._attr_is_on
+        if candidate is False:
+            if newer_reception:
+                if self._normal_confirmation_pending:
+                    state = False
+                    self.reset_normal_confirmation()
+                else:
+                    self._normal_confirmation_pending = True
+        else:
+            self.reset_normal_confirmation()
+            if candidate is True:
+                state = True
         if self._attr_available and state is self._attr_is_on:
             return
         self._attr_is_on = state
@@ -257,8 +274,14 @@ class SwissinnoBatteryStatusSensor(BinarySensorEntity):
             self.async_write_ha_state()
 
     @callback
+    def reset_normal_confirmation(self) -> None:
+        """Discard an incomplete normal confirmation."""
+        self._normal_confirmation_pending = False
+
+    @callback
     def set_unavailable(self) -> None:
-        """Follow trap availability without clearing the warning."""
+        """Follow trap availability and discard an incomplete confirmation."""
+        self.reset_normal_confirmation()
         self._attr_available = False
         if self._added_to_hass:
             self.async_write_ha_state()

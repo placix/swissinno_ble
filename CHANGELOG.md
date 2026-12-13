@@ -12,6 +12,16 @@
 - Track unavailability on the address the trap currently uses, and let the
   Reset Trap button follow address changes.
 
+## 1.0.31-beta.3 (experimental candidate)
+
+- Electronic SuperCat Battery status can provisionally show Normal after two
+  consecutive fresh matching advertisements with nonzero raw battery values.
+  The warning still takes effect immediately. Incomplete confirmation resets
+  on a nonmatching frame, loss of Bluetooth contact, or integration reload.
+- The diagnostic remains disabled by default. Normal reports the observed
+  advertisement pattern. Physical battery capacity and operation under load
+  remain unverified.
+
 ## 1.0.31-beta.2 (experimental)
 
 - Add an experimental Battery status diagnostic for Electronic SuperCat. The
